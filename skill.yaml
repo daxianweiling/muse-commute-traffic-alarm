@@ -1,5 +1,5 @@
 name: "muse_commute_traffic_alarm"
 title: "Muse Commute Traffic Alarm"
-description: "Muse personal-assistant skill: check commute traffic before the user's usual alarm on China workdays and wake them early only when the fastest route would make them late, with a recheck before departure."
+description: "Muse personal-assistant skill: check the commute duration for the user's travel mode (driving, cycling, e-bike, transit, walking) before their usual alarm on China workdays and wake them early only when the fastest plan would make them late, with a recheck before departure."
 category: "Travel and local plans"
 include_in_prompt: false

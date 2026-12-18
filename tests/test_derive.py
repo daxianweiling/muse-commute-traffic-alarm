@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 from amap_commute import derive, load_config  # noqa: E402
 
 BASE = {
+    "travel_mode": "driving",
     "origin": "a",
     "destination": "b",
     "wake_time": "07:30",
@@ -52,9 +53,29 @@ def test_missing_personal_fields_rejected(tmp_path=None):
         raise AssertionError("missing personal fields must be rejected")
 
 
+def test_travel_modes():
+    for mode in ("driving", "bicycling", "electrobike", "transit", "walking"):
+        result = derive(dict(BASE, travel_mode=mode))
+        assert result["travel_mode"] == mode, result
+        assert result["threshold_minutes"] == 50, result
+    path = "/tmp/commute-alarm-test-config.json"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(dict(BASE, travel_mode="骑行"), fh, ensure_ascii=False)
+    assert load_config(path)["travel_mode"] == "bicycling"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(dict(BASE, travel_mode="teleport"), fh)
+    try:
+        load_config(path)
+    except SystemExit as exc:
+        assert "travel_mode" in str(exc), exc
+    else:
+        raise AssertionError("unknown travel mode must be rejected")
+
+
 if __name__ == "__main__":
     test_example_derivation()
     test_threshold_at_normal_duration_warns()
     test_threshold_override()
     test_missing_personal_fields_rejected()
+    test_travel_modes()
     print("all derive tests passed")

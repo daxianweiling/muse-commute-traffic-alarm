@@ -4,9 +4,11 @@ A Muse personal-assistant skill. 根据通勤路况决定工作日闹钟，为�
 
 ## Collect the personal parameters first
 
-- Ask the user for their usual wake alarm time, how many minutes earlier they are willing to wake when traffic is bad, their usual departure time, and the latest time they must arrive. These four inputs decide every clock time in the setup.
+- Ask how the user commutes first: driving, bicycling, electrobike, transit (bus or metro), or walking. There is no default mode. The mode decides which Amap endpoint answers and what a slow morning means: congestion for driving, closures and detours for cycling, e-bike and walking, and waiting plus transfers for transit, where waking early means catching an earlier service.
 
-- Ask for the origin and destination as precise points such as a parking lot entrance. A neighbourhood or office name alone can shift the route by minutes.
+- Ask the user for their usual wake alarm time, how many minutes earlier they are willing to wake when the commute is slow, their usual departure time, and the latest time they must arrive. These four inputs decide every clock time in the setup.
+
+- Ask for the origin and destination as precise points: a parking lot entrance for driving, the front door at both ends for transit. A neighbourhood or office name alone can shift the route by minutes.
 
 - Never default the wake time, early minutes, departure time, latest arrival, or congestion threshold to anyone else's values. They come from the user's attendance time and route, and a copied value wakes the user at the wrong time or misses the lateness line.
 
@@ -26,9 +28,9 @@ A Muse personal-assistant skill. 根据通勤路况决定工作日闹钟，为�
 
 - Have the user apply for their own Amap Web Service key and provide it through the platform credential store or the `AMAP_KEY` environment variable. Never ask for the key in chat, never write it into the config file, and never share one key between users.
 
-- Run one live check with `python3 scripts/amap_commute.py check --config config.json` during setup and compare the distance and duration with the route the user actually drives. Recalibrate the origin or destination when they do not match.
+- Run one live check with `python3 scripts/amap_commute.py check --config config.json` during setup and compare the distance and duration with the commute the user actually makes, in their own travel mode. Recalibrate the origin or destination when they do not match. For transit, the city code is auto-detected from the origin; set `destination_city_code` in the config only for cross-city commutes.
 
-- Remember the Amap Web Service API reports current traffic only. It cannot predict the duration at a future departure time, which is why the flow checks early and rechecks before departure instead of trusting one early reading.
+- Remember the Amap Web Service API reports current durations only. It cannot predict the duration at a future departure time, which is why the flow checks early and rechecks before departure instead of trusting one early reading. Transit durations include waiting and transfers but not live arrival delays, so for infrequent services suggest early minutes that cover a full headway.
 
 ## Create the two scheduled checks
 
@@ -38,7 +40,7 @@ A Muse personal-assistant skill. 根据通勤路况决定工作日闹钟，为�
 
 - Decide China statutory workdays inside each run from the State Council holiday arrangement for the year, including make-up workdays. On a non-workday, end the run without querying traffic and without messaging the user.
 
-- Judge congestion by the fastest route the API returns. When even the fastest route reaches the threshold, waking early is the only option left. When a slower usual route is congested but a faster alternative exists, the recheck message names the congested roads so the user can reroute.
+- Judge by the fastest plan the API returns for the user's mode. When even the fastest plan reaches the threshold, waking early is the only option left. For driving, when a slower usual route is congested but a faster alternative exists, the recheck message names the congested roads so the user can reroute.
 
 - Set the early alarm as a one-off scheduled reminder for that day at the derived early alarm time, with a stable per-day id so the optional weather module and the traffic check never create two alarms. Write an append-only marker recording the alarm reason, because the recheck must not cancel a weather-driven early departure just because traffic eased.
 
@@ -46,13 +48,13 @@ A Muse personal-assistant skill. 根据通勤路况决定工作日闹钟，为�
 
 ## Handle the recheck outcomes
 
-- Remind the user to leave now when the recheck still reaches the threshold, naming the fastest duration and the congested roads.
+- Remind the user to leave now when the recheck still reaches the threshold, naming the fastest duration and, for driving, the congested roads; for transit, say which earlier service to catch.
 
-- Tell the user traffic has eased and there is no need to rush only when an early alarm was set for traffic reasons and the recheck is below the threshold.
+- Tell the user the commute has eased and there is no need to rush only when an early alarm was set for commute reasons and the recheck is below the threshold.
 
-- Stay silent when no alarm was set and traffic is below the threshold, and stay silent about rushing when the alarm was set for weather reasons.
+- Stay silent when no alarm was set and the duration is below the threshold, and stay silent about rushing when the alarm was set for weather reasons.
 
-- Report a failed traffic query on a workday instead of staying silent, and tell the user to glance at their navigation app before leaving. Never invent a duration.
+- Report a failed duration query on a workday instead of staying silent, and tell the user to glance at their navigation app before leaving. Never invent a duration.
 
 ## Optional weather and umbrella module
 

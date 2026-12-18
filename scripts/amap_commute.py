@@ -26,6 +26,7 @@ HOST = "restapi.amap.com"
 # Personal fields have no defaults. They must come from the user's own
 # attendance time and route, so the installer has to ask for them.
 REQUIRED_FIELDS = [
+    "travel_mode",
     "origin",
     "destination",
     "wake_time",
@@ -40,6 +41,29 @@ RELATIVE_DEFAULTS = {
     "recheck_before_departure": 20,  # recheck this long before departure
     "timezone": "Asia/Shanghai",
     "city": "",
+    "city_code": "",             # transit only, auto-detected when empty
+    "destination_city_code": "",  # transit only, defaults to city_code
+}
+
+# Travel mode decides which Amap endpoint answers and what "slow" means.
+# Driving is congestion-driven. Cycling, e-bike and walking durations are
+# mostly stable, so the alarm mainly guards against closures and detours.
+# Transit duration includes waiting and transfers, so waking early means
+# catching an earlier service. No default mode: the installer asks.
+MODE_ALIASES = {
+    "driving": "driving", "drive": "driving", "car": "driving", "驾车": "driving", "开车": "driving",
+    "bicycling": "bicycling", "cycling": "bicycling", "bike": "bicycling", "骑行": "bicycling", "自行车": "bicycling",
+    "electrobike": "electrobike", "e-bike": "electrobike", "电动车": "electrobike", "电动自行车": "electrobike",
+    "transit": "transit", "bus": "transit", "metro": "transit", "公交": "transit", "地铁": "transit", "公共交通": "transit",
+    "walking": "walking", "walk": "walking", "步行": "walking",
+}
+
+MODE_NOTES = {
+    "driving": "duration follows current road congestion",
+    "bicycling": "duration is mostly stable; the alarm guards against closures and detours",
+    "electrobike": "duration is mostly stable; the alarm guards against closures and detours",
+    "transit": "duration includes waiting and transfers; waking early means catching an earlier service",
+    "walking": "duration is mostly stable; the alarm guards against closures and detours",
 }
 
 
@@ -67,9 +91,17 @@ def load_config(path):
         raise SystemExit(
             "config is missing personal fields with no defaults: "
             + ", ".join(missing)
-            + ". Ask the user for their wake time, early minutes, departure "
-              "time, latest arrival, origin and destination first."
+            + ". Ask the user for their travel mode, wake time, early "
+              "minutes, departure time, latest arrival, origin and "
+              "destination first."
         )
+    mode = MODE_ALIASES.get(str(config["travel_mode"]).strip().lower())
+    if mode is None:
+        raise SystemExit(
+            "travel_mode must be one of driving, bicycling, electrobike, "
+            f"transit, walking; got {config['travel_mode']!r}"
+        )
+    config["travel_mode"] = mode
     for key, value in RELATIVE_DEFAULTS.items():
         config.setdefault(key, value)
     return config
@@ -102,6 +134,8 @@ def derive(config):
         warnings.append("recheck is not after the first check, check the relative offsets")
 
     return {
+        "travel_mode": config["travel_mode"],
+        "mode_note": MODE_NOTES[config["travel_mode"]],
         "early_alarm": fmt(early_alarm),
         "first_check": fmt(first_check),
         "recheck": fmt(recheck),
@@ -165,42 +199,97 @@ def resolve_point(value, city, key):
     return geocodes[0]["location"]
 
 
+def duration_of(plan):
+    """Seconds from a v5 plan, where duration sits under cost."""
+    cost = plan.get("cost") or {}
+    seconds = cost.get("duration", plan.get("duration"))
+    if seconds is None:
+        raise SystemExit("Amap plan has no duration field")
+    return round(int(seconds) / 60, 1)
+
+
+def city_code_of(point, key):
+    data = amap_get("/v3/geocode/regeo", {"location": point}, key)
+    component = data.get("regeocode", {}).get("addressComponent", {})
+    code = component.get("citycode")
+    if not code:
+        raise SystemExit("could not detect the city code for transit; set city_code in config")
+    return str(code)
+
+
 def check(config, key):
+    mode = config["travel_mode"]
     origin = resolve_point(config["origin"], config["city"], key)
     destination = resolve_point(config["destination"], config["city"], key)
-    # strategy 10 is Amap's recommended route. extensions=base keeps the
-    # response small. The API reports current traffic only, it cannot
-    # predict the duration at a future departure time.
-    route = amap_get("/v3/direction/driving", {
-        "origin": origin,
-        "destination": destination,
-        "strategy": "10",
-        "extensions": "base",
-    }, key)
-    paths = route.get("route", {}).get("paths", [])
-    if not paths:
-        raise SystemExit("Amap returned no driving paths for this origin and destination")
+    traffic_description = ""
+    traffic_evaluation = {}
+
+    if mode == "driving":
+        # strategy 10 is Amap's recommended route. extensions=base keeps the
+        # response small. The API reports current traffic only, it cannot
+        # predict the duration at a future departure time.
+        route = amap_get("/v3/direction/driving", {
+            "origin": origin,
+            "destination": destination,
+            "strategy": "10",
+            "extensions": "base",
+        }, key)
+        plans = route.get("route", {}).get("paths", [])
+        ox, oy = map(float, origin.split(","))
+        dx, dy = map(float, destination.split(","))
+        rectangle = f"{min(ox, dx)},{min(oy, dy)};{max(ox, dx)},{max(oy, dy)}"
+        traffic = amap_get("/v3/traffic/status/rectangle",
+                           {"rectangle": rectangle, "level": "6"}, key)
+        info = traffic.get("trafficinfo", {})
+        traffic_description = info.get("description", "")
+        traffic_evaluation = info.get("evaluation", {})
+    elif mode == "transit":
+        # strategy 8 is shortest total time. cost.duration includes waiting
+        # and transfers, which is what decides whether an earlier service
+        # is needed. city1/city2 are Amap citycodes, auto-detected from the
+        # origin when the config does not carry them.
+        city1 = str(config.get("city_code") or city_code_of(origin, key))
+        city2 = str(config.get("destination_city_code") or city1)
+        route = amap_get("/v5/direction/transit/integrated", {
+            "origin": origin,
+            "destination": destination,
+            "city1": city1,
+            "city2": city2,
+            "strategy": "8",
+            "show_fields": "cost",
+        }, key)
+        plans = route.get("route", {}).get("transits", [])
+    else:
+        # bicycling, electrobike, walking share the v5 shape. Durations are
+        # mostly stable, so this mainly catches closures and long detours.
+        route = amap_get(f"/v5/direction/{mode}", {
+            "origin": origin,
+            "destination": destination,
+            "alternative_route": "3",
+            "show_fields": "cost",
+        }, key)
+        plans = route.get("route", {}).get("paths", [])
+
+    if not plans:
+        raise SystemExit(f"Amap returned no {mode} plans for this origin and destination")
     parsed = [{
-        "duration_minutes": round(int(p["duration"]) / 60, 1),
-        "distance_km": round(int(p["distance"]) / 1000, 1),
-    } for p in paths]
+        "duration_minutes": duration_of(plan),
+        "distance_km": round(int(plan["distance"]) / 1000, 1),
+    } for plan in plans]
     fastest = min(p["duration_minutes"] for p in parsed)
 
-    ox, oy = map(float, origin.split(","))
-    dx, dy = map(float, destination.split(","))
-    rectangle = f"{min(ox, dx)},{min(oy, dy)};{max(ox, dx)},{max(oy, dy)}"
-    traffic = amap_get("/v3/traffic/status/rectangle",
-                       {"rectangle": rectangle, "level": "6"}, key)
-    info = traffic.get("trafficinfo", {})
-
     schedule = derive(config)
+    over = fastest >= schedule["threshold_minutes"]
     return {
+        "travel_mode": mode,
+        "mode_note": MODE_NOTES[mode],
         "fastest_minutes": fastest,
         "paths": parsed,
-        "traffic_description": info.get("description", ""),
-        "traffic_evaluation": info.get("evaluation", {}),
+        "traffic_description": traffic_description,
+        "traffic_evaluation": traffic_evaluation,
         "threshold_minutes": schedule["threshold_minutes"],
-        "congested": fastest >= schedule["threshold_minutes"],
+        "over_threshold": over,
+        "congested": over,
     }
 
 

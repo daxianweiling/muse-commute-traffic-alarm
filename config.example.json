@@ -1,1 +1,18 @@
-{"_comment":"Copy to config.json and fill in. Personal fields have no defaults on purpose, they come from your own attendance time and route. Never put your Amap key in this file, use the AMAP_KEY environment variable or your platform credential store.","check_lead_minutes":5,"city":"","departure_time":null,"destination":null,"early_minutes":null,"latest_arrival":null,"normal_duration_minutes":null,"origin":null,"recheck_before_departure":20,"threshold_minutes":null,"timezone":"Asia/Shanghai","wake_time":null}
+{
+  "_comment": "Copy to config.json and fill in. travel_mode is one of driving, bicycling, electrobike, transit, walking, with no default. Personal fields have no defaults on purpose, they come from your own attendance time and route. Never put your Amap key in this file, use the AMAP_KEY environment variable or your platform credential store.",
+  "check_lead_minutes": 5,
+  "city": "",
+  "departure_time": null,
+  "destination": null,
+  "early_minutes": null,
+  "latest_arrival": null,
+  "normal_duration_minutes": null,
+  "origin": null,
+  "recheck_before_departure": 20,
+  "threshold_minutes": null,
+  "timezone": "Asia/Shanghai",
+  "wake_time": null,
+  "travel_mode": null,
+  "city_code": "",
+  "destination_city_code": ""
+}
