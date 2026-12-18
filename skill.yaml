@@ -1,0 +1,5 @@
+name: "commute_traffic_alarm"
+title: "Commute Traffic Alarm"
+description: "Check commute traffic before the user's usual alarm on China workdays and wake them early only when the fastest route would make them late, with a recheck before departure."
+category: "Travel and local plans"
+include_in_prompt: false
