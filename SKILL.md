@@ -1,4 +1,6 @@
-# Commute Traffic Alarm
+# Muse Commute Traffic Alarm
+
+A Muse personal-assistant skill. 根据通勤路况决定工作日闹钟，为堵车情况留足时间。
 
 ## Collect the personal parameters first
 
